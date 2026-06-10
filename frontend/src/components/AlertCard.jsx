@@ -2,7 +2,7 @@
  * Single alert card — shows symbol, entry tier, stop/targets,
  * ML win prob, conviction score, and LLM thesis.
  */
-import { TrendingUp, Shield, Target } from "lucide-react";
+import { TrendingUp, Shield, Target, BookOpen } from "lucide-react";
 
 const TIER_CONFIG = {
   1: { label: "Tier 1 · Enter at Open",       color: "text-bull bg-bull/10 border-bull/30"     },
@@ -30,7 +30,10 @@ export default function AlertCard({ alert, onClick }) {
     ml_win_prob, conviction, risk_reward,
     entry_tier, tier_label,
     llm_thesis, news_summary,
+    rag_win_rate, rag_avg_return, rag_best, rag_worst, rag_matches,
   } = alert;
+
+  const hasRag = rag_matches > 0 && rag_win_rate != null;
 
   const tier = TIER_CONFIG[entry_tier] ?? TIER_CONFIG[2];
   const probColor = ml_win_prob >= 0.70 ? "text-bull" : ml_win_prob >= 0.60 ? "text-warn" : "text-bear";
@@ -94,6 +97,42 @@ export default function AlertCard({ alert, onClick }) {
           </div>
         ))}
       </div>
+
+      {/* RAG Aggregate */}
+      {hasRag && (
+        <div className="mb-3 bg-surface rounded-lg px-3 py-2 border border-border">
+          <div className="flex items-center gap-1.5 text-xs text-gray-500 mb-2">
+            <BookOpen size={10} />
+            <span>RAG · {rag_matches} similar patterns</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5 text-xs text-center">
+            <div>
+              <div className="text-gray-500 mb-0.5">Win Rate</div>
+              <div className={`font-mono font-semibold ${rag_win_rate >= 0.7 ? "text-bull" : rag_win_rate >= 0.5 ? "text-warn" : "text-bear"}`}>
+                {(rag_win_rate * 100).toFixed(0)}%
+              </div>
+            </div>
+            <div>
+              <div className="text-gray-500 mb-0.5">Avg Ret</div>
+              <div className={`font-mono font-semibold ${rag_avg_return >= 0 ? "text-bull" : "text-bear"}`}>
+                {rag_avg_return >= 0 ? "+" : ""}{(rag_avg_return * 100).toFixed(1)}%
+              </div>
+            </div>
+            <div>
+              <div className="text-gray-500 mb-0.5">Best</div>
+              <div className="font-mono font-semibold text-bull">
+                +{(rag_best * 100).toFixed(1)}%
+              </div>
+            </div>
+            <div>
+              <div className="text-gray-500 mb-0.5">Worst</div>
+              <div className="font-mono font-semibold text-bear">
+                {(rag_worst * 100).toFixed(1)}%
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* LLM Thesis (truncated) */}
       {llm_thesis && (

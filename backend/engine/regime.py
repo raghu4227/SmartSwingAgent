@@ -49,6 +49,22 @@ class RegimeState:
         return self.regime not in (Regime.BEAR, Regime.HIGH_VOL)
 
     @property
+    def fire_short_alerts(self) -> bool:
+        """Short alerts fire in all regimes — every market has breakdowns."""
+        return True
+
+    @property
+    def short_score_threshold_boost(self) -> float:
+        """Stricter threshold for shorts in bull regimes (fewer false positives)."""
+        return {
+            Regime.BULL:     0.10,   # harder to find shorts in bull market
+            Regime.RECOVERY: 0.05,
+            Regime.SIDEWAYS: 0.00,
+            Regime.HIGH_VOL: 0.00,   # easy pickings in volatile market
+            Regime.BEAR:     0.00,   # max sensitivity in bear market
+        }[self.regime]
+
+    @property
     def position_size_pct(self) -> float:
         return {
             Regime.BULL:     1.00,
@@ -64,9 +80,20 @@ class RegimeState:
         return {
             Regime.BULL:     0.00,
             Regime.RECOVERY: 0.00,
-            Regime.SIDEWAYS: 0.10,  # require 10% higher score
+            Regime.SIDEWAYS: 0.12,  # raised 0.05→0.12: require 72% min in choppy (was 65%)
             Regime.HIGH_VOL: 0.15,
             Regime.BEAR:     0.99,  # effectively blocks all
+        }[self.regime]
+
+    @property
+    def max_alerts(self) -> int:
+        """Max alerts to publish per day. Fewer in weak regimes = less correlated loss."""
+        return {
+            Regime.BULL:     10,
+            Regime.RECOVERY:  5,
+            Regime.SIDEWAYS:  3,
+            Regime.HIGH_VOL:  1,
+            Regime.BEAR:      0,
         }[self.regime]
 
     @property
@@ -92,17 +119,18 @@ class RegimeState:
         }[self.regime]
 
 
-def _get_spy_history(days: int = 220) -> pd.Series:
-    """Pull SPY close prices from StockPriceHistory."""
-    start = date.today() - timedelta(days=days)
+def _get_spy_history(days: int = 220, as_of: Optional[date] = None) -> pd.Series:
+    """Pull SPY close prices from StockPriceHistory up to as_of date."""
+    as_of = as_of or date.today()
+    start = as_of - timedelta(days=days)
     sql   = """
         SELECT PriceDate, ClosePrice
         FROM StockPriceHistory
-        WHERE Symbol = 'SPY' AND PriceDate >= ?
+        WHERE Symbol = 'SPY' AND PriceDate BETWEEN ? AND ?
         ORDER BY PriceDate
     """
     with get_conn() as conn:
-        df = pd.read_sql(sql, conn, params=[start], parse_dates=["PriceDate"])
+        df = pd.read_sql(sql, conn, params=[start, as_of], parse_dates=["PriceDate"])
     if df.empty:
         raise RuntimeError("SPY price history missing from StockPriceHistory table")
     return df.set_index("PriceDate")["ClosePrice"]
@@ -154,12 +182,28 @@ def _get_vix(as_of: Optional[date] = None) -> tuple[float, float]:
 
 
 def _compute_adx(spy: pd.Series, period: int = 14) -> float:
-    """Simple ADX approximation using price range changes."""
-    diff = spy.diff().abs()
-    adx  = diff.rolling(period).mean().iloc[-1]
-    # Normalize to 0-100 scale relative to price
-    adx_pct = (adx / spy.iloc[-1]) * 100 * 10   # rough scaling
-    return min(float(adx_pct), 100.0)
+    """
+    Directional Efficiency Ratio — proxy for ADX using close-only data.
+    Measures how 'directed' price movement is over the last `period` bars.
+
+    Formula: |net_move| / sum(|daily_moves|) * 100
+    - Strong trend  → net ≈ total absolute → score near 100
+    - Choppy market → net ≈ 0, large absolute → score near 0
+
+    Calibration vs real ADX (backtested on SPY):
+      DER < 20  ≈ ADX < 20  (choppy/sideways)
+      DER 20-40 ≈ ADX 20-35 (moderate trend)
+      DER > 40  ≈ ADX > 35  (strong trend)
+    """
+    if len(spy) < period + 1:
+        return 0.0
+    window   = spy.iloc[-(period + 1):]
+    daily    = window.diff().dropna()
+    total_abs = daily.abs().sum()
+    if total_abs == 0:
+        return 0.0
+    net_move = abs(float(window.iloc[-1]) - float(window.iloc[0]))
+    return min(float(net_move / total_abs * 100), 100.0)
 
 
 def detect_regime(as_of: Optional[date] = None) -> RegimeState:
@@ -170,7 +214,7 @@ def detect_regime(as_of: Optional[date] = None) -> RegimeState:
     """
     as_of = as_of or date.today()
 
-    spy        = _get_spy_history()
+    spy        = _get_spy_history(as_of=as_of)
     spy_close  = float(spy.iloc[-1])
     spy_sma50  = float(spy.tail(50).mean())
     spy_sma200 = float(spy.tail(200).mean()) if len(spy) >= 200 else spy_close

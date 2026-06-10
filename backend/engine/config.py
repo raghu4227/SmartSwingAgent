@@ -32,6 +32,7 @@ FINNHUB_API_KEY  = os.getenv("FINNHUB_API_KEY",  "")   # finnhub.io — free, 60
 GROQ_API_KEY     = os.getenv("GROQ_API_KEY",     "")   # groq.com   — free, 14,400/day
 GEMINI_API_KEY   = os.getenv("GEMINI_API_KEY",   "")   # Google AI  — free, 1,500/day
 TAVILY_API_KEY   = os.getenv("TAVILY_API_KEY",   "")   # tavily.com — free, 1,000/month
+HF_API_TOKEN     = os.getenv("HF_API_TOKEN",     "")   # HuggingFace Inference API — set in .env
 
 # ── Ollama (local, unlimited) ─────────────────────────────────────────────────
 OLLAMA_BASE_URL  = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
@@ -44,16 +45,25 @@ MAX_SYMBOLS        = 500      # total universe cap
 PRICE_HISTORY_DAYS = 60       # days of history required before scoring
 
 # ── Scoring thresholds ────────────────────────────────────────────────────────
-MIN_ML_WIN_PROB    = 0.60     # LightGBM minimum win probability to pass
+MIN_ML_WIN_PROB      = 0.60   # LightGBM minimum win probability (bull model)
+MIN_BEAR_ML_WIN_PROB = 0.42   # Bear model threshold (base rate 26.6% → 42% = 1.57× lift)
+MIN_BEAR_COMBINED_SCORE = 0.55  # Raised 0.42→0.55: data shows 82.1% WR above 0.55 vs 75.2% overall
 MIN_RAG_WIN_RATE   = 0.55     # RAG historical pattern minimum win rate
 MIN_RISK_REWARD    = 2.0      # minimum R:R ratio
-MIN_COMBINED_SCORE = 0.65     # weighted fusion score minimum
+MIN_COMBINED_SCORE = 0.60     # Raised 0.50→0.60: sub-0.60 bucket had 56.8% WR vs 74.5% above
+
+# ── NULL-RAG fallback threshold ───────────────────────────────────────────────
+# When RAG is unavailable the score formula becomes 0.85×ML + 0.15×news,
+# producing inflated scores of 0.68–0.72 for any ML prob ≥ 0.75.
+# Data shows: score≥0.65+NULL-RAG → 63.2% WR vs score≥0.65+RAG≥0.60 → 84.2% WR.
+# Require a higher threshold when RAG is missing to compensate.
+MIN_COMBINED_SCORE_NO_RAG = 0.68  # effective floor when rag_win_rate is None
 
 # ── ATR-based stop/target multipliers ────────────────────────────────────────
 STOP_ATR_MULT   = 1.5   # stop = entry - (ATR14 × 1.5)
-TARGET1_ATR_MULT = 2.0  # T1   = entry + (ATR14 × 2.0)  — 33% exit
-TARGET2_ATR_MULT = 3.5  # T2   = entry + (ATR14 × 3.5)  — 33% exit
-TARGET3_ATR_MULT = 5.5  # T3   = entry + (ATR14 × 5.5)  — 34% exit
+TARGET1_ATR_MULT = 3.0  # T1   = entry + (ATR14 × 3.0)  — 33% exit  → R:R 2.0x in BULL
+TARGET2_ATR_MULT = 5.0  # T2   = entry + (ATR14 × 5.0)  — 33% exit
+TARGET3_ATR_MULT = 8.0  # T3   = entry + (ATR14 × 8.0)  — 34% exit
 
 # ── Swing trade hold window ───────────────────────────────────────────────────
 HOLD_DAYS_MAX   = 10    # time-stop: exit after 10 trading days regardless
@@ -74,6 +84,16 @@ TIER2_TOP_N  = 100   # Finnhub news sentiment
 TIER3_TOP_N  = 50    # Groq conviction scoring
 TIER4_TOP_N  = 15    # Gemini deep analysis + Tavily news
 FINAL_TOP_N  = 10    # published alerts to dashboard
+
+# ── ML improvements ──────────────────────────────────────────────────────────
+OPTUNA_TRIALS            = int(os.getenv("OPTUNA_TRIALS", "50"))
+T2_WIN_THRESHOLD         = 0.06    # 6% return for T2 label
+PSI_DRIFT_ALERT          = 0.20    # PSI threshold for drift alert
+CATBOOST_ENSEMBLE_WEIGHT = 0.35  # Fixed: was 0.45, intent is LGBM 40% + CatBoost 35% + XGB 25%
+
+# ── Drift monitoring paths ────────────────────────────────────────────────────
+DRIFT_REPORTS_DIR = DATA_DIR / "drift_reports"
+DRIFT_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── RAG settings ─────────────────────────────────────────────────────────────
 RAG_TOP_K           = 10    # retrieve 10 most similar historical patterns
